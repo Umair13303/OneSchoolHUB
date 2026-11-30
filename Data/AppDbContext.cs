@@ -678,8 +678,10 @@ public class AppDbContext : DbContext
             new MenuItem { MenuItemId = 20, ParentId = null, Title = "Fees",               Icon = "payments",   RouteUrl = null,                    SortOrder = 75, IsActive = true, IsDeleted = false, CreatedAt = seedTs },
             new MenuItem { MenuItemId = 21, ParentId = 20,   Title = "Fee Setup",          Icon = "settings",   RouteUrl = "/fees/setup",           SortOrder = 76, IsActive = true, IsDeleted = false, CreatedAt = seedTs },
             new MenuItem { MenuItemId = 22, ParentId = 20,   Title = "Student Fees",       Icon = "receipt",    RouteUrl = "/fees/student-fees",    SortOrder = 77, IsActive = true, IsDeleted = false, CreatedAt = seedTs },
+            new MenuItem { MenuItemId = 62, ParentId = 20,   Title = "Student Discounts",  Icon = "confirmation_number", RouteUrl = "/fees/student-discounts", SortOrder = 77, IsActive = true, IsDeleted = false, CreatedAt = seedTs },
             new MenuItem { MenuItemId = 23, ParentId = 20,   Title = "Fee Report",         Icon = "bar_chart",  RouteUrl = "/fees/report",          SortOrder = 78, IsActive = true, IsDeleted = false, CreatedAt = seedTs },
-            new MenuItem { MenuItemId = 39, ParentId = 20,   Title = "Fee Challan",        Icon = "receipt_long", RouteUrl = "/fees/challan",        SortOrder = 79, IsActive = true, IsDeleted = false, CreatedAt = seedTs }
+            new MenuItem { MenuItemId = 39, ParentId = 20,   Title = "Fee Challan",        Icon = "receipt_long", RouteUrl = "/fees/challan",        SortOrder = 79, IsActive = true, IsDeleted = false, CreatedAt = seedTs },
+            new MenuItem { MenuItemId = 63, ParentId = 20,   Title = "Print Challan",      Icon = "print",       RouteUrl = "/fees/challan-print",  SortOrder = 80, IsActive = true, IsDeleted = false, CreatedAt = seedTs }
         );
 
         // Role permissions for each menu item.
@@ -808,6 +810,11 @@ public class AppDbContext : DbContext
             new MenuRolePermission { Id = 72, MenuItemId = 22, RoleId = 2 },
             new MenuRolePermission { Id = 73, MenuItemId = 22, RoleId = 3 },
 
+            // Student Discounts (62) → SuperAdmin, Admin, Principal
+            new MenuRolePermission { Id = 223, MenuItemId = 62, RoleId = 1 },
+            new MenuRolePermission { Id = 224, MenuItemId = 62, RoleId = 2 },
+            new MenuRolePermission { Id = 225, MenuItemId = 62, RoleId = 3 },
+
             // Fee Report (23) → SuperAdmin, Admin, Principal
             new MenuRolePermission { Id = 75, MenuItemId = 23, RoleId = 2 },
             new MenuRolePermission { Id = 76, MenuItemId = 23, RoleId = 3 },
@@ -815,6 +822,11 @@ public class AppDbContext : DbContext
             // Fee Challan (39) → SuperAdmin, Admin, Principal
             new MenuRolePermission { Id = 128, MenuItemId = 39, RoleId = 2 },
             new MenuRolePermission { Id = 129, MenuItemId = 39, RoleId = 3 },
+
+            // Print Challan (63) → SuperAdmin, Admin, Principal
+            new MenuRolePermission { Id = 226, MenuItemId = 63, RoleId = 1 },
+            new MenuRolePermission { Id = 227, MenuItemId = 63, RoleId = 2 },
+            new MenuRolePermission { Id = 228, MenuItemId = 63, RoleId = 3 },
 
             // HR (31) → SuperAdmin, Admin, Principal
             new MenuRolePermission { Id = 96,  MenuItemId = 31, RoleId = 2 },

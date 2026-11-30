@@ -220,7 +220,16 @@ public class FeeController(IFeeService feeSvc, IParentAccessService parentAccess
     [HttpDelete("{id}")]
     [Authorize(Roles = "admin")]
     public async Task<IActionResult> DeleteStudentFee(int id)
-        => await feeSvc.DeleteStudentFeeAsync(id) ? NoContent() : NotFound();
+    {
+        try
+        {
+            return await feeSvc.DeleteStudentFeeAsync(id) ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
 
     // ── Payments ─────────────────────────────────────────────────────────────
 

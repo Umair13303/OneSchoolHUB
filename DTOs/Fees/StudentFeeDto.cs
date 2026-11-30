@@ -52,6 +52,8 @@ public class BulkAssignFeeDto
     public int AcademicYearId { get; set; }
     public DateOnly DueDate { get; set; }
     public int? Month { get; set; }   // billing month 1-12; enables per-month recurring challans
+    /// <summary>When set, only this student is assigned (single-student challan).</summary>
+    public int? StudentId { get; set; }
 }
 
 public class BulkAssignResultDto

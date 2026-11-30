@@ -746,6 +746,76 @@ catch (Exception ex)
     Console.WriteLine($"Student opening balance ensure warning: {ex.Message}");
 }
 
+try
+{
+    using var feeMenuScope = app.Services.CreateScope();
+    var feeMenuDb = feeMenuScope.ServiceProvider.GetRequiredService<AppDbContext>();
+    // Same logic as Scripts/ensure-fee-menus.sql — activate Student Discounts + Print Challan.
+    await feeMenuDb.Database.ExecuteSqlRawAsync(@"
+DECLARE @FeesParent INT = (
+    SELECT TOP 1 MenuItemId FROM dbo.MenuItems
+    WHERE ParentId IS NULL AND Title = N'Fees'
+    ORDER BY CASE WHEN IsDeleted = 0 THEN 0 ELSE 1 END, MenuItemId);
+
+IF @FeesParent IS NULL RETURN;
+
+UPDATE dbo.MenuItems SET IsActive = 1, IsDeleted = 0 WHERE MenuItemId = @FeesParent;
+IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @FeesParent AND RoleId = 1)
+    INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@FeesParent, 1);
+IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @FeesParent AND RoleId = 2)
+    INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@FeesParent, 2);
+IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @FeesParent AND RoleId = 3)
+    INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@FeesParent, 3);
+
+IF EXISTS (SELECT 1 FROM dbo.MenuItems WHERE RouteUrl = N'/fees/student-discounts')
+    UPDATE dbo.MenuItems
+    SET ParentId = @FeesParent, Title = N'Student Discounts', Icon = N'confirmation_number',
+        SortOrder = 77, IsActive = 1, IsDeleted = 0
+    WHERE RouteUrl = N'/fees/student-discounts';
+ELSE
+    INSERT INTO dbo.MenuItems (ParentId, Title, Icon, RouteUrl, SortOrder, IsActive, IsDeleted, CreatedAt)
+    VALUES (@FeesParent, N'Student Discounts', N'confirmation_number', N'/fees/student-discounts', 77, 1, 0, SYSUTCDATETIME());
+
+DECLARE @SdMenu INT = (
+    SELECT TOP 1 MenuItemId FROM dbo.MenuItems
+    WHERE RouteUrl = N'/fees/student-discounts' AND IsDeleted = 0 ORDER BY MenuItemId);
+IF @SdMenu IS NOT NULL
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @SdMenu AND RoleId = 1)
+        INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@SdMenu, 1);
+    IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @SdMenu AND RoleId = 2)
+        INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@SdMenu, 2);
+    IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @SdMenu AND RoleId = 3)
+        INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@SdMenu, 3);
+END
+
+IF EXISTS (SELECT 1 FROM dbo.MenuItems WHERE RouteUrl = N'/fees/challan-print')
+    UPDATE dbo.MenuItems
+    SET ParentId = @FeesParent, Title = N'Print Challan', Icon = N'print',
+        SortOrder = 80, IsActive = 1, IsDeleted = 0
+    WHERE RouteUrl = N'/fees/challan-print';
+ELSE
+    INSERT INTO dbo.MenuItems (ParentId, Title, Icon, RouteUrl, SortOrder, IsActive, IsDeleted, CreatedAt)
+    VALUES (@FeesParent, N'Print Challan', N'print', N'/fees/challan-print', 80, 1, 0, SYSUTCDATETIME());
+
+DECLARE @PrintMenu INT = (
+    SELECT TOP 1 MenuItemId FROM dbo.MenuItems
+    WHERE RouteUrl = N'/fees/challan-print' AND IsDeleted = 0 ORDER BY MenuItemId);
+IF @PrintMenu IS NOT NULL
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @PrintMenu AND RoleId = 1)
+        INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@PrintMenu, 1);
+    IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @PrintMenu AND RoleId = 2)
+        INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@PrintMenu, 2);
+    IF NOT EXISTS (SELECT 1 FROM dbo.MenuRolePermissions WHERE MenuItemId = @PrintMenu AND RoleId = 3)
+        INSERT INTO dbo.MenuRolePermissions (MenuItemId, RoleId) VALUES (@PrintMenu, 3);
+END");
+}
+catch (Exception ex)
+{
+    Console.WriteLine($"Fee menus ensure warning: {ex.Message}");
+}
+
 // ── Background Database initialization (non-blocking for fast IIS startup) ────
 _ = Task.Run(async () =>
 {

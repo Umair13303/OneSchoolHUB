@@ -506,8 +506,12 @@ public class FeeService(AppDbContext db) : IFeeService
         var enrollments = await db.StudentClassEnrollments
             .Include(e => e.Student)
             .Where(e => e.ClassId == dto.ClassId && e.AcademicYearId == dto.AcademicYearId
-                     && e.Status == "Active" && !e.IsDeleted && !e.Student.IsDeleted)
+                     && e.Status == "Active" && !e.IsDeleted && !e.Student.IsDeleted
+                     && (!dto.StudentId.HasValue || e.StudentId == dto.StudentId.Value))
             .ToListAsync();
+
+        if (dto.StudentId.HasValue && enrollments.Count == 0)
+            throw new InvalidOperationException("Student is not actively enrolled in this class for the selected year.");
 
         int createdCount = 0, skippedCount = 0;
         foreach (var enrollment in enrollments)
@@ -535,7 +539,8 @@ public class FeeService(AppDbContext db) : IFeeService
             .Include(sf => sf.Student).ThenInclude(s => s.Enrollments).ThenInclude(e => e.Class)
             .Include(sf => sf.FeeStructure).ThenInclude(fs => fs.FeeType)
             .Include(sf => sf.AcademicYear)
-            .Where(sf => sf.FeeStructureId == dto.FeeStructureId && sf.AcademicYearId == dto.AcademicYearId && !sf.IsDeleted);
+            .Where(sf => sf.FeeStructureId == dto.FeeStructureId && sf.AcademicYearId == dto.AcademicYearId && !sf.IsDeleted
+                      && (!dto.StudentId.HasValue || sf.StudentId == dto.StudentId.Value));
         batchQ = dto.Month is int m
             ? batchQ.Where(sf => sf.FeeMonth == m)
             : batchQ.Where(sf => sf.DueDate == dto.DueDate);
@@ -556,8 +561,15 @@ public class FeeService(AppDbContext db) : IFeeService
 
     public async Task<bool> DeleteStudentFeeAsync(int id)
     {
-        var sf = await db.StudentFees.FirstOrDefaultAsync(x => x.StudentFeeId == id && !x.IsDeleted);
+        var sf = await db.StudentFees
+            .Include(x => x.Payments)
+            .FirstOrDefaultAsync(x => x.StudentFeeId == id && !x.IsDeleted);
         if (sf is null) return false;
+        if (sf.AmountPaid > 0 || (sf.Payments?.Any(p => !p.IsDeleted) == true))
+            throw new InvalidOperationException("Cannot cancel a challan that already has payments. Reverse or adjust payments first.");
+        if (!string.Equals(sf.Status, "Unpaid", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(sf.Status, "Waived", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Cannot cancel a challan in status '{sf.Status}'.");
         sf.IsDeleted = true;
         await db.SaveChangesAsync();
         return true;
