@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using SchoolManagement.API.Data;
 using SchoolManagement.API.DTOs.Settings;
 using SchoolManagement.API.Infrastructure;
@@ -22,19 +24,25 @@ public class DashboardSummaryTests : IDisposable
     private readonly AppDbContext _db;
     private readonly StudentService _students;
     private readonly DashboardService _dashboard;
+    private readonly FixedTenant _tenant;
 
     public DashboardSummaryTests()
     {
-        var tenant = new FixedTenant { InstituteId = 1, IsSuperAdmin = false };
+        _tenant = new FixedTenant { InstituteId = 1, IsSuperAdmin = false };
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase("Dash_" + Guid.NewGuid().ToString("N"))
             .Options;
-        _db = new AppDbContext(options, tenant);
+        _db = new AppDbContext(options, _tenant);
         Seed();
         _students = new StudentService(
             _db,
             new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
-            new SettingsStub());
+            new SettingsStub(),
+            _tenant,
+            new NullHttpClientFactory(),
+            new NullWebHostEnvironment(),
+            null!,
+            null!);
         _dashboard = new DashboardService(_db);
     }
 
@@ -203,4 +211,20 @@ public class DashboardSummaryTests : IDisposable
         public Task<SchoolSettingsDto> GetAsync() => throw new NotImplementedException();
         public Task<SchoolSettingsDto> SaveAsync(UpdateSchoolSettingsDto dto, int updatedBy) => throw new NotImplementedException();
     }
+
+    private sealed class NullHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new();
+    }
+
+    private sealed class NullWebHostEnvironment : IWebHostEnvironment
+    {
+        public string ApplicationName { get; set; } = "Test";
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+        public string WebRootPath { get; set; } = "";
+        public string EnvironmentName { get; set; } = "Development";
+        public string ContentRootPath { get; set; } = "";
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
 }

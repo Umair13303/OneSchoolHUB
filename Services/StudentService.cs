@@ -17,7 +17,7 @@ public interface IStudentService
     Task<StudentDetailDto?>    GetByIdAsync(int id);
     /// <summary>
     /// Finds an existing student that would collide with this admission
-    /// (admission no, or name + guardian CNIC/phone/name). Optionally scoped to a class+year.
+    /// (admission no; same-class similar name; or name + guardian CNIC/phone/name).
     /// </summary>
     Task<DuplicateStudentHit?> FindDuplicateAsync(CreateStudentAdmissionDto dto, int? classId = null, int? academicYearId = null);
     Task<StudentDetailDto>     CreateAdmissionAsync(CreateStudentAdmissionDto dto, int createdBy);
@@ -256,6 +256,7 @@ public class StudentService : IStudentService
 
         var targetClassId = classId ?? dto.ClassId;
         var targetYearId  = academicYearId ?? dto.AcademicYearId;
+        var dtoFullName   = $"{first} {last}";
 
         // 1) Explicit admission number
         if (!string.IsNullOrWhiteSpace(dto.CustomAdmissionNo))
@@ -270,16 +271,61 @@ public class StudentService : IStudentService
         var guardian = dto.Guardians?.FirstOrDefault();
         var cnicDigits  = DigitsOnly(guardian?.CNIC);
         var phoneDigits = DigitsOnly(guardian?.Phone);
-        var fatherName  = (guardian?.FullName ?? "").Trim().ToLowerInvariant();
+        var fatherName  = NormalizePersonName(guardian?.FullName);
 
-        // Candidate pool: same name in this institute (tenant filter applies).
+        // 2) Same class + year: catch re-imports with spelling/format variants
+        //    (Abubakar vs Abu Bakkar, M. Abdullah vs Muhammad Abdullah, …).
+        if (targetClassId > 0 && targetYearId > 0)
+        {
+            var classmates = await _db.Students.AsNoTracking()
+                .Include(s => s.Guardians)
+                .Include(s => s.Enrollments).ThenInclude(e => e.Class)
+                .Where(s => !s.IsDeleted
+                         && s.IsActive
+                         && s.Enrollments.Any(e =>
+                                !e.IsDeleted
+                                && e.Status == "Active"
+                                && e.ClassId == targetClassId
+                                && e.AcademicYearId == targetYearId))
+                .ToListAsync();
+
+            foreach (var s in classmates)
+            {
+                var existingName = $"{s.FirstName} {s.LastName}";
+                var gMatch = s.Guardians.Where(g => !g.IsDeleted).ToList();
+                var phoneHit = !string.IsNullOrEmpty(phoneDigits) && phoneDigits.Length >= 10
+                    && gMatch.Any(g => DigitsOnly(g.Phone) == phoneDigits);
+                var cnicHit = !string.IsNullOrEmpty(cnicDigits)
+                    && gMatch.Any(g => DigitsOnly(g.CNIC) == cnicDigits);
+                var dobHit = dto.DateOfBirth.HasValue && s.DateOfBirth == dto.DateOfBirth;
+                var nameSimilar = NamesAreSimilar(dtoFullName, existingName);
+
+                // phone/cnic alone is NOT enough — siblings often share a parent phone/CNIC.
+                string? matchReason = null;
+                if (nameSimilar)
+                    matchReason = "same class + similar name";
+                else if (phoneHit && dobHit)
+                    matchReason = "same class + guardian phone + date of birth";
+                else if (cnicHit && dobHit)
+                    matchReason = "same class + guardian CNIC + date of birth";
+
+                if (matchReason is not null)
+                    return ToHit(s, targetClassId, targetYearId, matchReason);
+            }
+        }
+
+        // 3) Institute-wide (exact first+last): guardian identity signals.
+        //    Spelling variants across *different* classes still need phone/CNIC+DOB
+        //    via a future fuzzy index; same-class re-import is covered in step 2.
+        var firstLower = first.ToLower();
+        var lastLower  = last.ToLower();
+
         var candidates = await _db.Students.AsNoTracking()
             .Include(s => s.Guardians)
             .Include(s => s.Enrollments).ThenInclude(e => e.Class)
-            .Where(s => !s.IsDeleted
-                     && s.IsActive
-                     && s.FirstName.ToLower() == first.ToLower()
-                     && s.LastName.ToLower() == last.ToLower())
+            .Where(s => !s.IsDeleted && s.IsActive
+                     && s.FirstName.ToLower() == firstLower
+                     && s.LastName.ToLower() == lastLower)
             .ToListAsync();
 
         foreach (var s in candidates)
@@ -294,11 +340,11 @@ public class StudentService : IStudentService
                      gMatch.Any(g => DigitsOnly(g.Phone) == phoneDigits))
                 matchReason = "name + guardian phone";
             else if (!string.IsNullOrEmpty(fatherName) &&
-                     gMatch.Any(g => (g.FullName ?? "").Trim().ToLower() == fatherName) &&
+                     gMatch.Any(g => NormalizePersonName(g.FullName) == fatherName) &&
                      dto.DateOfBirth.HasValue && s.DateOfBirth == dto.DateOfBirth)
                 matchReason = "name + guardian + date of birth";
             else if (!string.IsNullOrEmpty(fatherName) &&
-                     gMatch.Any(g => (g.FullName ?? "").Trim().ToLower() == fatherName) &&
+                     gMatch.Any(g => NormalizePersonName(g.FullName) == fatherName) &&
                      !dto.DateOfBirth.HasValue)
                 matchReason = "name + guardian name";
 
@@ -341,6 +387,113 @@ public class StudentService : IStudentService
         if (string.IsNullOrWhiteSpace(value)) return null;
         var digits = new string(value.Where(char.IsDigit).ToArray());
         return digits.Length >= 5 ? digits : null;
+    }
+
+    /// <summary>
+    /// Lowercase, strip punctuation, collapse spaces, and map common Pakistani
+    /// name variants (Muhammad/M./Mohd, Abu Bakkar/Abubakar, …).
+    /// </summary>
+    public static string NormalizePersonName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "";
+        var s = name.Trim().ToLowerInvariant();
+        var chars = new char[s.Length];
+        var n = 0;
+        var prevSpace = true;
+        foreach (var ch in s)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                chars[n++] = ch;
+                prevSpace = false;
+            }
+            else if (!prevSpace)
+            {
+                chars[n++] = ' ';
+                prevSpace = true;
+            }
+        }
+        s = new string(chars, 0, n).Trim();
+
+        // Token-level aliases
+        var tokens = s.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t switch
+            {
+                "m" or "md" or "mohd" or "mohammed" or "muhammed" or "mohammad" => "muhammad",
+                "abubakar" or "abubakkar" or "abakkar" => "abubakar",
+                "bakar" or "bakkar" => "bakar",
+                _ => t
+            })
+            .ToList();
+
+        // "abu bakar/bakkar" → abubakar
+        for (var i = 0; i < tokens.Count - 1; i++)
+        {
+            if (tokens[i] == "abu" && (tokens[i + 1] is "bakar" or "bakkar" or "abakar"))
+            {
+                tokens[i] = "abubakar";
+                tokens.RemoveAt(i + 1);
+            }
+        }
+
+        return string.Join(' ', tokens);
+    }
+
+    private static string CompactName(string normalized) =>
+        new string(normalized.Where(char.IsLetterOrDigit).ToArray());
+
+    /// <summary>
+    /// True when two display names likely refer to the same person despite
+    /// spelling / abbreviation differences.
+    /// </summary>
+    public static bool NamesAreSimilar(string? a, string? b)
+    {
+        var na = NormalizePersonName(a);
+        var nb = NormalizePersonName(b);
+        if (string.IsNullOrEmpty(na) || string.IsNullOrEmpty(nb)) return false;
+        if (na == nb) return true;
+
+        var ca = CompactName(na);
+        var cb = CompactName(nb);
+        if (ca == cb) return true;
+
+        // Small typos / double-letter differences (Abubakar vs Abubakkar).
+        var maxLen = Math.Max(ca.Length, cb.Length);
+        if (maxLen > 0 && Levenshtein(ca, cb) <= Math.Max(2, maxLen / 8))
+            return true;
+
+        // Token subset / overlap: "Ahmad Ali" ⊂ "Ahmad Ali Khan",
+        // "Muhammad Abdullah" ≈ "M Abdullah Khan".
+        var ta = na.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+        var tb = nb.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+        if (ta.Count == 0 || tb.Count == 0) return false;
+        if (ta.IsSubsetOf(tb) || tb.IsSubsetOf(ta)) return true;
+
+        var inter = ta.Intersect(tb).Count();
+        var union = ta.Union(tb).Count();
+        return union > 0 && (double)inter / union >= 0.67;
+    }
+
+    private static int Levenshtein(string a, string b)
+    {
+        var n = a.Length;
+        var m = b.Length;
+        if (n == 0) return m;
+        if (m == 0) return n;
+        var prev = new int[m + 1];
+        var cur  = new int[m + 1];
+        for (var j = 0; j <= m; j++) prev[j] = j;
+        for (var i = 1; i <= n; i++)
+        {
+            cur[0] = i;
+            for (var j = 1; j <= m; j++)
+            {
+                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                cur[j] = Math.Min(Math.Min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            (prev, cur) = (cur, prev);
+        }
+        return prev[m];
     }
 
     // ── New admission ─────────────────────────────────────────────────────
@@ -1102,8 +1255,12 @@ public class StudentService : IStudentService
         // Numeric max in memory rather than string OrderByDescending — string
         // ordering breaks once the sequence outgrows its padding (e.g. "10000"
         // sorts below "9999").
-        var existing = await _db.Students
-            .Where(s => s.AdmissionNo.StartsWith(prefix))
+        // Include soft-deleted rows — unique index IX_Students_InstituteId_AdmissionNo
+        // still holds them, so skipping them would reuse a live key and crash SaveChanges.
+        var instituteId = _tenant.InstituteId;
+        var existing = await _db.Students.IgnoreQueryFilters()
+            .Where(s => s.AdmissionNo.StartsWith(prefix)
+                     && (!instituteId.HasValue || s.InstituteId == instituteId))
             .Select(s => s.AdmissionNo)
             .ToListAsync();
 

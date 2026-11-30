@@ -234,10 +234,12 @@ public class StudentImportController : ControllerBase
                 rowResult.Success     = false;
                 rowResult.Skipped     = true;
                 rowResult.AdmissionNo = dup.AdmissionNo;
+                var reason = string.IsNullOrWhiteSpace(dup.MatchReason) ? null : $" [{dup.MatchReason}]";
                 rowResult.Error = dup.AlreadyInClass
-                    ? $"Skipped: already in this class ({dup.AdmissionNo})."
+                    ? $"Skipped: already in this class ({dup.AdmissionNo}){reason}."
                     : $"Skipped: already exists as {dup.AdmissionNo}" +
-                      (dup.CurrentClass is null ? "." : $" (in {dup.CurrentClass}).");
+                      (dup.CurrentClass is null ? "" : $" (in {dup.CurrentClass})") +
+                      $"{reason}.";
                 results.Add(rowResult);
                 continue;
             }
